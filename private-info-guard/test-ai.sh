@@ -194,7 +194,7 @@ while [ $i -le $n ]; do
   if [ "$got" = "$want" ]; then
     echo "ok   $want  $(cut -f2 "$tmp/$i.case")"
   else
-    echo "NG   $(cut -f2 "$tmp/$i.case")（期待: $want）"
+    echo "NG   $(cut -f2 "$tmp/$i.case")（期待: ${want}）"
     failed=$((failed + 1))
   fi
   # OK 以外の答えは、中身も見せる。答えがないときはエラーを見せる

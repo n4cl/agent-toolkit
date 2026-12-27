@@ -57,7 +57,7 @@ expect() {
   if "$@" >"$tmp/out" 2>&1; then got=pass; else got=stop; fi
   # 止まった理由がフックであることも確かめる
   if [ $got = stop ] && ! grep -q 'push を止めました' "$tmp/out"; then got=error; fi
-  if [ $got = "$want" ]; then ok "$name"; else ng "$name（期待: $want、結果: $got）"; fi
+  if [ $got = "$want" ]; then ok "$name"; else ng "${name}（期待: ${want}、結果: ${got}）"; fi
 }
 
 # AI に渡った内容に、$1 の行があるか
@@ -118,7 +118,7 @@ received "5: himitsu" "差分の記号に似た行でも行番号がずれない
 setup
 echo a >a.txt && commit a.txt a
 for ai in broken vague silent missing; do
-  expect stop "AI が判定を返さない（$ai）" git -c privateInfoGuard.ask="$tmp/$ai-ai" push origin main
+  expect stop "AI が判定を返さない（${ai}）" git -c privateInfoGuard.ask="$tmp/$ai-ai" push origin main
 done
 
 setup

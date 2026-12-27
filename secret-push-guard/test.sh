@@ -47,7 +47,7 @@ expect() {
   if [ $got = "$want" ]; then
     echo "ok   $name"
   else
-    echo "NG   $name（期待: $want、結果: $got）"
+    echo "NG   ${name}（期待: ${want}、結果: ${got}）"
     sed 's/^/     | /' "$tmp/out"
     failed=$((failed + 1))
   fi

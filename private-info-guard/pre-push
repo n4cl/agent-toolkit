@@ -102,6 +102,6 @@ case $code:$(head -n 1 "$work/result") in
     ;;
   *)
     head -n 20 "$work/result" >&2
-    stop "AI の検査が失敗しました（終了コード $code）。"
+    stop "AI の検査が失敗しました（終了コード ${code}）。"
     ;;
 esac
