@@ -13,5 +13,6 @@ AI エージェントに仕事を任せるための道具を集めたリポジ�
 | フック | できること |
 | --- | --- |
 | [secret-push-guard](secret-push-guard/README.md) | キーやパスワードが混ざっていたら `git push` を止める |
+| [private-info-guard](private-info-guard/README.md) | 個人名や会社名などが混ざっていないか AI が読み、あれば `git push` を止める |
 
 使い方は、各フォルダの README に書いてある。

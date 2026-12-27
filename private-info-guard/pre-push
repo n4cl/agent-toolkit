@@ -1,0 +1,107 @@
+#!/bin/sh
+# push するコミットを AI に読ませ、個人名や会社名などがあれば push を止める。
+# 検査できなかったときも、調べずに通すことはせず止める。
+#
+# このファイルは、内容を集めて結果を見るだけ。
+#   何を問題にするか = rules.md
+#   どの AI に聞くか = ask-claude（git config privateInfoGuard.ask で替えられる）
+#
+# git が渡すもの: $1 = リモート名、$2 = URL、
+# 標準入力 = 「ローカルの ref、その ID、リモートの ref、その ID」の行
+
+set -u
+
+remote=${1:-}
+
+# AI に一度に渡す量の上限（バイト）
+MAX=500000
+
+say() { printf '%s\n' "$*" >&2; }
+
+stop() {
+  say ""
+  say "push を止めました: $*"
+  say "  中身を自分で確かめて問題がなければ、次のようにすると、その1回だけこの検査を飛ばせます。"
+  say "    SKIP_PRIVATE_INFO_GUARD=1 git push"
+  say "  （AI エージェントは、人の確認なしにこれを使わないこと）"
+  exit 1
+}
+
+if [ "${SKIP_PRIVATE_INFO_GUARD:-}" = 1 ]; then
+  say "private-info-guard: 検査を飛ばします"
+  exit 0
+fi
+
+here=$(dirname -- "$(readlink -f -- "$0")")
+ask=$(git config --type=path --default="$here/ask-claude" privateInfoGuard.ask)
+
+# 送る ID と、送り先にもうある ID を集める
+ids=
+known=
+while read -r _ local_id _ remote_id; do
+  # ID がすべて 0 なら、リモートのブランチを消すだけの push
+  case $local_id in *[!0]*) ;; *) continue ;; esac
+  ids="$ids $local_id"
+  case $remote_id in
+    *[!0]*)
+      if git cat-file -e "$remote_id^{commit}" 2>/dev/null; then
+        known="$known $remote_id"
+      fi
+      ;;
+  esac
+done
+[ -n "$ids" ] || exit 0
+
+if [ -n "$remote" ] && git remote | grep -Fqx -- "$remote"; then
+  known="$known --remotes=$remote"
+fi
+
+work=$(mktemp -d) || stop "一時フォルダを作れません。"
+trap 'rm -rf "$work"' EXIT
+trap 'exit 1' HUP INT TERM
+
+# 最後の状態だけでなく、コミットごとの差分を並べる。途中で消した内容も履歴に残るため。
+# 利用者の git 設定で書式が変わらないように、書式を固定する。
+# shellcheck disable=SC2086 # ID は空白で区切って渡す
+git -c core.quotePath=false log --reverse -p -U0 --format='commit:%h%n%w(0,4,4)%B' \
+  --no-color --no-show-signature --no-notes --no-ext-diff --no-textconv --no-prefix \
+  --full-history --remerge-diff $ids --not $known >"$work/log" ||
+  stop "送るコミットを読めません。"
+
+# 注釈付きタグの説明も送られるので、調べる
+for id in $ids; do
+  if [ "$(git cat-file -t "$id")" = tag ]; then
+    printf 'commit:%s（タグ）\n' "$(git rev-parse --short "$id")"
+    git cat-file tag "$id" | sed -e '1,/^$/d' -e 's/^/    /'
+  fi
+done >>"$work/log"
+
+# LC_ALL=C は、UTF-8 でないファイルがあっても awk を止めないため
+LC_ALL=C awk -f "$here/collect.awk" "$work/log" >"$work/input" || stop "AI に渡す内容を作れません。"
+[ -s "$work/input" ] || exit 0
+
+size=$(wc -c <"$work/input" | tr -d ' ')
+if [ "$size" -gt "$MAX" ]; then
+  stop "変更が多すぎて検査できません（$size バイト、上限 $MAX バイト）。"
+fi
+
+say "private-info-guard: 個人名や会社名などがないか、AI が確かめています（$size バイト）"
+"$ask" "$here/rules.md" <"$work/input" >"$work/result"
+code=$?
+
+# 決めた形で OK と返ったときだけ通す
+case $code:$(head -n 1 "$work/result") in
+  0:OK)
+    say "private-info-guard: 問題は見つかりませんでした"
+    ;;
+  0:NG)
+    say ""
+    tail -n +2 "$work/result" >&2
+    stop "公開してはいけない情報が、上の場所に入っているようです。
+  本当に問題なら、そのコミットを直してください。後のコミットで消しても、履歴に残ります。"
+    ;;
+  *)
+    head -n 20 "$work/result" >&2
+    stop "AI の検査が失敗しました（終了コード $code）。"
+    ;;
+esac

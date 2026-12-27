@@ -1,0 +1,23 @@
+#!/bin/sh
+# Claude に判定させる。ほかの AI に替えるときは、同じ約束を守るスクリプトを作る。
+#
+# 受け取るもの: $1 = 判定ルールのファイル、標準入力 = 調べる内容
+# 返すもの:     標準出力の1行目に OK か NG、2行目から見つけたもの
+#               判定できなければ 0 以外で終わる
+
+set -u
+
+rules=$(cat -- "$1") || exit 1
+
+# 調べるリポジトリの設定を読ませないよう、関係のない場所で動かす
+cd / || exit 1
+
+# つながらないときに、長く待たずに終わらせる
+export CLAUDE_CODE_MAX_RETRIES=2
+
+# --safe-mode          CLAUDE.md、フック、スキルなどを読み込まない
+# --tools ''           ファイルを読む、コマンドを動かすなどの道具を持たせない
+# --strict-mcp-config  外部サービスにつながない
+exec claude -p --model "${ASK_CLAUDE_MODEL:-sonnet}" --system-prompt "$rules" \
+  --safe-mode --tools '' --strict-mcp-config --no-session-persistence \
+  --output-format text
