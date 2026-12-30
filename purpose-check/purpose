@@ -1,0 +1,126 @@
+#!/bin/sh
+# プロジェクトの目的を、リポジトリごとに読み書きする。フックと AI が使う。
+#
+#   purpose state [会話の ID]   今の状態を1語で返す
+#                                 outside = git のリポジトリではない、has = 目的がある、
+#                                 none = 目的は要らない、once = この会話だけ飛ばす、ask = まだ決まっていない
+#   purpose show                目的を表示する
+#   purpose set                 標準入力の内容を目的として保存する（手元だけ。PURPOSE.md があればそれも書き直す）
+#   purpose none                目的は要らないと記録する
+#   purpose once 会話の ID      この会話だけ飛ばす
+#   purpose share               手元の目的を PURPOSE.md にも書く（コミットできるようになる）
+#
+# 先頭に -C フォルダ を付けると、そのフォルダのリポジトリを扱う。
+# 手元の目的と印は .git/info/ に置く。コミットされず、git worktree でも同じものが見える。
+
+set -u
+
+# 会話のたびに読ませるので、長くしすぎない
+MAX_LINES=30
+MAX_BYTES=6000
+
+say() { printf '%s\n' "$*"; }
+fail() { printf '%s\n' "$*" >&2; exit 1; }
+
+if [ "${1:-}" = -C ]; then
+  cd -- "${2:-}" || exit 1
+  shift 2
+fi
+command=${1:-}
+
+if ! top=$(git rev-parse --show-toplevel 2>/dev/null) || [ -z "$top" ]; then
+  [ "$command" = state ] && { say outside; exit 0; }
+  fail "git のリポジトリの中で実行してください。"
+fi
+cd "$top" || exit 1
+
+shared=PURPOSE.md
+local_file=$(git rev-parse --git-path info/purpose.md)
+none_mark=$(git rev-parse --git-path info/purpose-none)
+once_dir=$(git rev-parse --git-path info/purpose-once)
+
+# 会話の ID はファイル名に使うので、決まった文字だけを受け取る
+check_id() {
+  case $1 in '' | *[!A-Za-z0-9_-]*) return 1 ;; esac
+}
+
+has_text() { [ -f "$1" ] && grep -q '[^[:space:]]' "$1"; }
+
+# 共有したものがあればそちらを使う。ないブランチでは手元のものを使う
+current() {
+  if has_text "$shared"; then say "$shared"
+  elif has_text "$local_file"; then say "$local_file"
+  fi
+}
+
+# リンクの先にある、リポジトリの外のファイルを書き換えない
+not_link() { [ ! -L "$shared" ] || fail "${shared} がリンクなので、何もしていません。"; }
+
+# 書き直す前の目的を、日付を付けて書き足していく
+keep_old() {
+  [ -n "$(current)" ] || return 0
+  for old in "$shared" "$local_file"; do
+    has_text "$old" || continue
+    # 共有したまま変えていなければ、同じ内容を2度残さない
+    [ "$old" = "$local_file" ] && cmp -s -- "$old" "$shared" && continue
+    { printf '\n--- %s まで（%s）\n' "$(date '+%Y-%m-%d %H:%M')" "$old" && cat -- "$old"; } >>"$local_file.old" ||
+      fail "前の目的を残せないので、変更をやめました。"
+  done
+  say "前の目的は ${local_file}.old に残しました。"
+}
+
+case $command in
+  state)
+    if [ -n "$(current)" ]; then say has
+    elif [ -e "$none_mark" ]; then say none
+    elif check_id "${2:-}" && [ -e "$once_dir/$2" ]; then say once
+    else say ask
+    fi
+    ;;
+  show)
+    file=$(current)
+    [ -n "$file" ] || fail "目的はまだ書かれていません。"
+    LC_ALL=C awk -v lines="$MAX_LINES" -v bytes="$MAX_BYTES" -v file="$file" '
+      { left = bytes; bytes -= length($0) + 1 }
+      NR > lines || bytes < 0 { if (NR == 1) print substr($0, 1, left); print "（長いので、ここまでだけ表示した。続きは " file " にある）"; exit }
+      { print }' "$file"
+    ;;
+  set)
+    new=$(cat)
+    printf '%s\n' "$new" | grep -q '[^[:space:]]' || fail "中身が空なので、保存していません。"
+    [ "$(printf '%s\n' "$new" | wc -l)" -le "$MAX_LINES" ] && [ "$(printf '%s\n' "$new" | wc -c)" -le "$MAX_BYTES" ] ||
+      fail "長すぎるので、保存していません。${MAX_LINES} 行、${MAX_BYTES} バイトまでにしてください。"
+    not_link
+    mkdir -p -- "$(dirname -- "$local_file")" || exit 1
+    keep_old
+    printf '%s\n' "$new" >"$local_file" || fail "保存できませんでした。"
+    rm -f -- "$none_mark"
+    if [ -f "$shared" ]; then
+      printf '%s\n' "$new" >"$shared" || fail "${shared} を書き直せませんでした。"
+      say "目的を保存し、${shared} も書き直しました。コミットする前に、会社名や個人名が入っていないか確かめてください。"
+    else
+      say "目的を保存しました（手元だけ。コミットはされません）。"
+    fi
+    ;;
+  none)
+    [ -z "$(current)" ] || fail "目的がすでにあるので、何もしていません。"
+    mkdir -p -- "$(dirname -- "$none_mark")" && : >"$none_mark" || fail "記録できませんでした。"
+    say "目的は要らないと記録しました。次からは聞きません。"
+    ;;
+  once)
+    check_id "${2:-}" || fail "会話の ID を指定してください。"
+    mkdir -p -- "$once_dir" && : >"$once_dir/$2" || fail "記録できませんでした。"
+    say "この会話だけ、目的の確認を飛ばします。"
+    ;;
+  share)
+    has_text "$local_file" || fail "手元に目的がありません。"
+    not_link
+    ! has_text "$shared" || fail "${shared} がすでにあるので、何もしていません。"
+    cp -- "$local_file" "$shared" || fail "${shared} を作れませんでした。"
+    say "${shared} に書きました。コミットする前に、会社名や個人名が入っていないか確かめてください。"
+    ;;
+  *)
+    sed -n '2,/^$/s/^# \{0,1\}//p' "$0" >&2
+    exit 1
+    ;;
+esac

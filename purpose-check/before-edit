@@ -1,0 +1,48 @@
+#!/bin/sh
+# ファイルの編集やシェルのコマンドの直前に動くフック（PreToolUse）。
+# 目的が決まるまで止める。シェルも止めるのは、echo >> などで書き換えられるため。
+# 終了コード 2 で止まり、標準エラーの文が AI に届く。
+
+set -u
+
+here=$(cd "$(dirname "$0")" && pwd) || exit 0
+. "$here/lib.sh"
+
+someone_here || exit 0
+[ "$("$here/purpose" state "$session")" = ask ] || exit 0
+
+cmd="$(quote "$here/purpose") -C $(quote "$(pwd)")"
+
+# 答えを保存するコマンドだけは通す。ほかのコマンドをつないだものは、
+# 保存に失敗しても先へ進めてしまうので通さない。' の付け方の違いは無視する
+saves_answer() {
+  json=$(printf '%s' "$input" | tr -d "'" | sed 's/"command"[[:space:]]*:[[:space:]]*"/"command":"/')
+  # JSON の中では \ と " の前に \ が付くので、それに合わせる
+  head="\"command\":\"$(printf '%s' "$cmd" | tr -d "'" | sed 's/[\\"]/\\&/g') "
+  rest=${json#*"$head"}
+  [ "$rest" != "$json" ] || return 1
+  case $rest in 'none"'* | 'show"'* | 'state"'* | "once $session\""*) return 0 ;; esac
+  for word in END EOF; do
+    case $rest in "set <<$word\\n"*) ;; *) continue ;; esac
+    # 最初に終わりの印が出た所で、コマンドも終わっていること
+    text=${rest%%"\\n$word"*}
+    case ${rest#"$text\\n$word"} in '"'* | '\n"'*) return 0 ;; esac
+  done
+  return 1
+}
+saves_answer && exit 0
+
+cat >&2 <<MESSAGE
+プロジェクトの目的がまだ決まっていないので、編集とコマンドを止めました。別の方法で進めず、先にユーザーに次を聞いてください。
+- いま進めているプロジェクトが、なぜ必要になったか（背景）、そこで何を達成したいのか（目的）、大まかにどうなったらよいか（未定でもよい）。リポジトリやツールが何をするものかと、この修正の目的は聞かない
+- 目的が要らないなら「不要」、この会話だけ飛ばすなら「今回だけ」と答えればよいこと
+答えを受けたら、次のどれかだけを実行し、成功してから、頼まれた作業に進みます。ほかのコマンドとつなぐと止まります。目的を答えたときは、何を達成したいと理解したかも、自分の言葉で短く伝えます。
+- 目的: 見出し「背景」「目的」「どうなったらよいか」「未確定」にまとめ、次の形で保存する
+${cmd} set <<'END'
+（まとめた内容）
+END
+- 不要: ${cmd} none
+- 今回だけ: ${cmd} once ${session}
+保存に失敗するときは、環境変数 PURPOSE_CHECK=off を付けて起動し直せば止まらないことを、ユーザーに伝えます。
+MESSAGE
+exit 2

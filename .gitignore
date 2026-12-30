@@ -2,3 +2,6 @@
 settings.md
 state.json
 schedule-prompt.md
+
+# この PC だけの Claude Code の設定
+.claude/settings.local.json
