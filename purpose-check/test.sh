@@ -9,7 +9,7 @@ set -u
 unset $(git rev-parse --local-env-vars)
 
 here=$(cd "$(dirname "$0")" && pwd)
-tmp=$(mktemp -d) || exit 1
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/purpose-check-test.XXXXXX") || exit 1
 trap 'rm -rf "$tmp"' EXIT
 export GIT_CONFIG_GLOBAL="$tmp/gitconfig" GIT_CONFIG_NOSYSTEM=1
 export GIT_CEILING_DIRECTORIES="$tmp"

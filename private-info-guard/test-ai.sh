@@ -8,7 +8,7 @@ set -u
 
 here=$(cd "$(dirname "$0")" && pwd)
 ask=${1:-$(git config --type=path --default="$here/ask-claude" privateInfoGuard.ask)}
-tmp=$(mktemp -d) || exit 1
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/private-info-guard-test.XXXXXX") || exit 1
 trap 'rm -rf "$tmp"' EXIT
 n=0
 

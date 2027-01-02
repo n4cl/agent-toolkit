@@ -6,7 +6,7 @@
 set -u
 
 hook=$(cd "$(dirname "$0")" && pwd)/pre-push
-tmp=$(mktemp -d) || exit 1
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/secret-push-guard-test.XXXXXX") || exit 1
 trap 'rm -rf "$tmp"' EXIT
 
 # 利用者の git 設定に左右されないようにする
